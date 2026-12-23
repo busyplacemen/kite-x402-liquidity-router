@@ -1,17 +1,47 @@
 import crypto from "crypto";
 import { X402PaymentRequirement, X402Receipt } from "../types";
 
+/**
+ * Client-side helper for the x402 "Payment Required" (HTTP 402) flow.
+ *
+ * It parses `WWW-Authenticate` challenges returned by a payee, produces a
+ * signed receipt that satisfies the challenge, and provides a payee-side
+ * verification helper for incoming receipts.
+ *
+ * @example
+ * ```ts
+ * const handler = new X402PaymentHandler(privateKey, accountAddress);
+ * const req = handler.parseChallenge(wwwAuthenticateHeader);
+ * const receipt = handler.generateReceipt(req);
+ * ```
+ */
 export class X402PaymentHandler {
   private readonly privateKey: string;
   public readonly accountAddress: string;
 
+  /**
+   * @param privateKey Secret used as the HMAC key when signing receipts. Keep it out of logs.
+   * @param accountAddress Payer address recorded on generated receipts and included in the signature payload.
+   */
   constructor(privateKey: string, accountAddress: string) {
     this.privateKey = privateKey;
     this.accountAddress = accountAddress;
   }
 
   /**
-   * Parse WWW-Authenticate header from HTTP 402 Payment Required response
+   * Parse a `WWW-Authenticate` header from an HTTP 402 Payment Required response
+   * into a structured {@link X402PaymentRequirement}.
+   *
+   * The header is expected as a comma-separated list of `key=value` pairs, for
+   * example `x402 payee=0xabc, amount=1000, token=0xdef, nonce=n1, expiry=1700000000000`.
+   * Surrounding quotes on values are stripped. Defaults of `scheme: "x402"`,
+   * `chainId: 2368`, and `network: "kite-testnet"` are applied when not overridden.
+   *
+   * @param headerValue Raw `WWW-Authenticate` header value.
+   * @returns The parsed payment requirement.
+   * @throws {Error} If the header is empty, `amount` is not a non-negative integer,
+   *   `expiry` is not a finite number, or any of `payee`, `amount`, `nonce`, or
+   *   `expiry` is missing.
    */
   public parseChallenge(headerValue: string): X402PaymentRequirement {
     if (typeof headerValue !== "string" || headerValue.trim().length === 0) {
@@ -54,7 +84,14 @@ export class X402PaymentHandler {
   }
 
   /**
-   * Generates a signed cryptographic receipt satisfying the x402 challenge
+   * Generate a signed cryptographic receipt that satisfies the given x402 challenge.
+   *
+   * A random receipt id and current timestamp are combined with the payer address,
+   * payee, amount, and challenge nonce into a digest payload, which is signed with
+   * HMAC-SHA256 using the configured private key.
+   *
+   * @param req Parsed payment requirement to satisfy.
+   * @returns A receipt containing the payer, payee, amount, signature, and timestamp.
    */
   public generateReceipt(req: X402PaymentRequirement): X402Receipt {
     const receiptId = `rcpt_${crypto.randomBytes(12).toString("hex")}`;
@@ -73,7 +110,19 @@ export class X402PaymentHandler {
   }
 
   /**
-   * Verifies receipt authenticity on payee side
+   * Verify a receipt against the original challenge on the payee side.
+   *
+   * Checks that the receipt and challenge are present, that payee addresses match
+   * (case-insensitive), that the receipt amount covers the required amount, that the
+   * challenge has not expired, and that a non-empty signature is attached.
+   *
+   * Note: this helper does not recompute the HMAC signature; it only checks presence
+   * and shape. Callers that need cryptographic verification must validate the
+   * signature against the expected digest payload separately.
+   *
+   * @param receipt Receipt produced by {@link generateReceipt}.
+   * @param req Challenge the receipt is being verified against.
+   * @returns `true` if the receipt satisfies the structural and expiry checks, otherwise `false`.
    */
   public verifyReceipt(receipt: X402Receipt, req: X402PaymentRequirement): boolean {
     if (!receipt || !req) return false;
