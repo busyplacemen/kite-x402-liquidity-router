@@ -35,6 +35,26 @@ export class X402LiquidityRouter {
   }
 
   /**
+   * Resolves the execution status for an operation based on receipt presence.
+   *
+   * @param receipt Optional x402 payment receipt proving settlement.
+   * @returns `VERIFIED` when a receipt is supplied, otherwise `PENDING`.
+   */
+  private resolveStatus(receipt?: X402Receipt): ExecutionRecord["status"] {
+    return receipt ? "VERIFIED" : "PENDING";
+  }
+
+  /**
+   * Type guard narrowing an execution record to a verified status.
+   *
+   * @param record Execution record to inspect.
+   * @returns `true` when the record status is `VERIFIED`.
+   */
+  private isVerified(record: ExecutionRecord): boolean {
+    return record.status === "VERIFIED";
+  }
+
+  /**
    * Processes a swap operation payload and stores its execution record.
    *
    * Generates a unique operation id, computes a SHA-256 digest over the
@@ -52,7 +72,7 @@ export class X402LiquidityRouter {
 
     const record: ExecutionRecord = {
       id,
-      status: receipt ? "VERIFIED" : "PENDING",
+      status: this.resolveStatus(receipt),
       timestamp: Date.now(),
       payloadDigest: digest,
       receipt,
@@ -80,7 +100,7 @@ export class X402LiquidityRouter {
   public getStats(): { totalRecords: number; verifiedCount: number } {
     let verified = 0;
     for (const rec of this.records.values()) {
-      if (rec.status === "VERIFIED") verified++;
+      if (this.isVerified(rec)) verified++;
     }
     return { totalRecords: this.records.size, verifiedCount: verified };
   }
