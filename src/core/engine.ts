@@ -50,7 +50,7 @@ export class X402LiquidityRouter {
    * @param record Execution record to inspect.
    * @returns `true` when the record status is `VERIFIED`.
    */
-  private isVerified(record: ExecutionRecord): boolean {
+  private isVerified(record: ExecutionRecord): record is ExecutionRecord & { status: "VERIFIED" } {
     return record.status === "VERIFIED";
   }
 
