@@ -11,6 +11,18 @@ import { X402PaymentHandler } from "../x402/client";
  * digest of its payload and tracked in memory as an {@link ExecutionRecord}.
  * When an {@link X402Receipt} is supplied, the record is marked `VERIFIED`;
  * otherwise it remains `PENDING` until verification completes.
+ *
+ * Records are held in an in-memory {@link Map} keyed by operation id and are
+ * not persisted, so they are lost when the process exits. Construct a single
+ * router instance per agent and reuse it for the lifetime of the process.
+ *
+ * @example
+ * ```ts
+ * const router = new X402LiquidityRouter({ agentId: "agent-1", accountAddress: "0xabc" }, privateKey);
+ * router.initialize();
+ * const record = router.processOperation({ tokenIn: "KITE", tokenOut: "USDC", amountIn: "1000" });
+ * console.log(router.getRecord(record.id)?.status); // "PENDING"
+ * ```
  */
 export class X402LiquidityRouter {
   private readonly config: AgentConfig;
@@ -29,6 +41,10 @@ export class X402LiquidityRouter {
   /**
    * Logs router initialization for the configured agent on Kite Network.
    * Intended to be called once during startup before processing operations.
+   *
+   * This method only emits a log line; it performs no network calls and does
+   * not mutate router state, so calling it more than once is harmless but
+   * redundant.
    */
   public initialize(): void {
     console.log(`[X402LiquidityRouter] Initialized for agent ${this.config.agentId} on Kite Network (chainId: 2368)`);
@@ -61,6 +77,12 @@ export class X402LiquidityRouter {
    * JSON-serialized payload, and marks the record `VERIFIED` when a receipt
    * is provided or `PENDING` otherwise.
    *
+   * The operation id has the form `op_<16 hex chars>`, derived from 8 random
+   * bytes. The digest is computed over `JSON.stringify(payload)`, so payload
+   * key order affects the resulting `payloadDigest`. The created record is
+   * stored before being returned and can later be fetched via
+   * {@link getRecord} or counted via {@link getStats}.
+   *
    * @param payload Arbitrary operation payload to be hashed and recorded.
    * @param receipt Optional x402 payment receipt proving settlement.
    * @returns The newly created {@link ExecutionRecord}.
@@ -86,7 +108,8 @@ export class X402LiquidityRouter {
    * Retrieves a previously processed execution record by its operation id.
    *
    * @param id Operation id returned by {@link processOperation}.
-   * @returns The matching record, or `undefined` if no record exists for the id.
+   * @returns The matching record, or `undefined` if no record exists for the id
+   *   (for example, if the id was never issued or the process has restarted).
    */
   public getRecord(id: string): ExecutionRecord | undefined {
     return this.records.get(id);
@@ -94,6 +117,9 @@ export class X402LiquidityRouter {
 
   /**
    * Aggregates counts of all tracked execution records.
+   *
+   * Counts every record currently held in memory, regardless of status, and
+   * separately tallies those whose status is `VERIFIED`.
    *
    * @returns An object with the total number of records and how many are `VERIFIED`.
    */
