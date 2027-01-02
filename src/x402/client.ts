@@ -68,7 +68,8 @@ export class X402PaymentHandler {
       if (key === "token") result.tokenAddress = rawVal;
       if (key === "nonce") result.nonce = rawVal;
       if (key === "expiry") {
-        const expiry = parseInt(rawVal, 10);
+        // Reject trailing garbage (e.g. "1700000000000abc") that parseInt would silently truncate.
+        const expiry = /^-?\d+$/.test(rawVal) ? parseInt(rawVal, 10) : NaN;
         if (!Number.isFinite(expiry)) {
           throw new Error(`Invalid x402 challenge: malformed expiry "${rawVal}"`);
         }
